@@ -39,7 +39,7 @@ The main window provides entry points and summary information for:
 
 The Sentinels window presents the status grid and provides access to the ticket workflow, logs, rules register and documentation.
 
-Status is refreshed automatically every 10 seconds while an overview window is open. The Dashboard uses the Sentinel scheduler when one is installed. It starts a fallback cycle timer only when neither the system systemd timer nor the user cron schedule is detected. The default fallback interval is 10 minutes.
+Status is refreshed automatically every 10 seconds while an overview window is open. The Dashboard uses the Sentinel scheduler when one is installed. It starts a fallback cycle timer only when neither the systemd timer nor the user cron schedule is detected. The default fallback interval is 10 minutes.
 
 There is no manual cycle button.
 
