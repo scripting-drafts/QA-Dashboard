@@ -1,433 +1,357 @@
 # QA Dashboard
 
-**A modular Electron desktop interface for QA Sentinels on Linux, Windows and macOS.**
+**A desktop interface for QA Sentinels, with official platform support currently limited to Ubuntu.**
 
-QA Dashboard is a graphical front end for the existing QA Sentinels command-line
-tool. It does not implement monitoring, evidence collection, crash correlation,
-or ticket generation itself. It invokes the `qa` CLI and reads the files that
-QA Sentinels produces.
+QA Dashboard is an Electron application that provides a graphical interface to the local [QA Sentinels](https://github.com/scripting-drafts/QA-Sentinels) engine. It presents Sentinel status, database results, ticket workflow and live logs in separate application windows.
 
-Malware Scan and SIEM are not part of this application. QA SIEM is a separate
-standalone project with its own service, API, and web dashboard.
+QA Dashboard is a frontend, not the monitoring engine. Host inspection, evidence collection, finding correlation, database maintenance and ticket generation are performed by QA Sentinels and its `qa` command-line interface.
 
-This repository is the QA Set umbrella: the Dashboard stays at the repository
-root so the existing Linux PPA packaging is unchanged; QA Sentinels is vendored
-under `sentinels/`; Windows and macOS bundle definitions live in `packaging/`.
-`sentinels-vendor.json` records the source version and commit, and
-`make vendor-check` verifies the tree is aligned. Linux continues to use the
-separate `qa-sentinels` package; only Windows and macOS bundle the engine.
-See `docs/DOWNLOADS.md` for PPA and platform downloads.
+Malware Scan and SIEM are not modules of this application. QA SIEM is a separate project.
 
-The complete QA Sentinels rule register is in `docs/RULES.md`.
+![QA Dashboard overview](docs/screenshots/overview.png)
 
-![](https://github.com/scripting-drafts/QA-Dashboard/blob/main/docs/screenshots/overview.png)
-![](https://github.com/scripting-drafts/QA-Dashboard/blob/main/docs/screenshots/tickets.png)
-![](https://github.com/scripting-drafts/QA-Dashboard/blob/main/docs/screenshots/database.png)
+## Platform support
 
+**Official support is currently provided only for the Ubuntu releases listed below.**
 
-## Stack
+| Distribution | Codename | Support status |
+| --- | --- | --- |
+| Ubuntu 22.04 LTS | Jammy | Supported |
+| Ubuntu 24.04 LTS | Noble | Supported |
+| Ubuntu 26.04 LTS | Resolute | Supported |
+| Ubuntu 26.10 | Stonking | Untested preview; not supported |
 
-| Item | Current implementation |
+The support scope does not currently include Debian, other Linux distributions or derivatives, Windows, or macOS. Build definitions or test artifacts for other operating systems do not imply a supported release or a support commitment.
+
+The current Ubuntu APT package declares the `amd64` architecture.
+
+## Features
+
+### Dashboard overview
+
+The main window provides entry points and summary information for:
+
+- **QA Sentinels** — monitoring status and operational overview.
+- **Database** — read-only access to the Sentinel database.
+- **Ticket workflow** — current tickets grouped by workflow state.
+
+### QA Sentinels overview
+
+The Sentinels window presents the status grid and provides access to the ticket workflow, logs, rules register and documentation.
+
+Status is refreshed automatically every 10 seconds while an overview window is open. The Dashboard uses the Sentinel scheduler when one is installed. It starts a fallback cycle timer only when neither the system systemd timer nor the user cron schedule is detected. The default fallback interval is 10 minutes.
+
+There is no manual cycle button.
+
+### Database
+
+The Database window is a read-only SQL interface to the QA Sentinels SQLite database, `sentinels.db`.
+
+It includes:
+
+- A database table browser with row counts and column names.
+- Search across finding fields.
+- Severity, status and time filters.
+- Sortable result columns and a row-detail view.
+- Configurable result limits from 100 to 10,000 rows.
+- A base view of findings and category-based queries.
+- An optional SQL editor accepting one read-only `SELECT`, `WITH` or `EXPLAIN` statement per run.
+
+The renderer does not open the database file. It passes query requests to the `qa` command. The QA Sentinels engine is responsible for enforcing read-only query rules and result limits.
+
+![Database window](docs/screenshots/database.png)
+
+### Tickets
+
+The Tickets view reads the ticket directories maintained by QA Sentinels and groups entries into four workflow buckets:
+
+- `raise`
+- `raised`
+- `rejected`
+- `standby`
+
+You can refresh the ticket lists, open the ticket directory and open individual ticket entries.
+
+![Ticket workflow](docs/screenshots/tickets.png)
+
+### Logs
+
+The Logs window displays the live output of the Sentinel log stream. It follows new entries while the Dashboard is running and provides text search within the displayed log output.
+
+### Settings
+
+The Settings window manages the Dashboard's connection to QA Sentinels and the supported Sentinel settings, including:
+
+- Path to the `qa` executable.
+- QA Sentinels workspace location.
+- Fallback cycle interval.
+- Cycle cadence and evidence-retention settings.
+- Optional reporter identity.
+
+The Dashboard stores its own configuration separately from the QA Sentinels workspace.
+
+## Architecture
+
+The application is divided into four main layers:
+
+| Layer | Responsibility |
 | --- | --- |
-| Runtime | Electron |
-| Language | JavaScript, HTML, CSS |
-| Main process | `electron/main.js` |
-| Backend | `electron/backend.js` |
-| Preload bridges | `electron/preload.js`, `electron/preload-settings.js` |
-| Renderer | `renderer/index.html`, `renderer/app.js`, `renderer/settings.html`, `renderer/settings.js`, `renderer/style.css` |
-| External engine | QA Sentinels `qa` CLI |
-| Database access | Read-only `qa query` calls |
-| Version | `0.5.17` |
+| Electron main process | Application lifecycle, windows, IPC and child-process management |
+| Backend | Configuration, executable discovery, fixed command arguments and output streaming |
+| Preload bridges | Restricted APIs exposed to renderer processes through Electron's context bridge |
+| Renderer | Dashboard, Database, Sentinels, Tickets, Logs and Settings interfaces |
 
-Linux is the reference target. Windows 11 and macOS 13+ use the shared Electron
-core and the new QA Sentinels platform layer; full collector parity is in progress.
+The Dashboard invokes a defined set of QA Sentinels operations, including status, cycle, findings, logs and query. It does not expose a general-purpose shell or accept arbitrary command strings.
 
-## Windows and modules
+### QA Sentinels integration
 
-The application uses independent windows instead of one tabbed suite.
+The Dashboard locates the Sentinel executable and workspace using the saved configuration, environment variables or conventional installation paths.
 
-| Window | Purpose |
+Supported overrides:
+
+| Setting | Purpose |
 | --- | --- |
-| **QA Dashboard** | Compact Overview with QA Sentinels, Database, and Ticket workflow cards |
-| **QA Sentinels Overview** | Status grid, Logs action, Rules action, Documentation action |
-| **QA Sentinels Settings** | Command, repository, cycle, retention, reporter; independent movable window |
-| **QA Sentinels Database** | Read-only SQL console over `sentinels.db` |
-| **QA Sentinels Tickets** | Ticket buckets, refresh, open folder |
-| **QA Sentinels Logs** | Live `qa logs --all-layers --follow` stream with Ctrl+F find |
+| `sentinelsBin` | Explicit path to the `qa` executable |
+| `sentinelsRoot` | QA Sentinels workspace directory |
+| `QA_SENTINELS_BIN` | Environment override for the executable |
+| `QA_SENTINELS_ROOT` | Environment override for the workspace |
 
-`Rules` and `Documentation` open as standalone HTML pages in the system
-browser:
+Automatic workspace discovery checks common locations, including:
 
-- `renderer/rules.html` — generated from `docs/RULES.md`
-- `renderer/docs.html`
-
-### Supported module arguments
-
-```text
-overview
-sentinels
-sen-overview
-tickets
-findings
-logs
-```
-
-`findings` is an alias for the Tickets window. The former `malware`, `siem`,
-and `record` modules no longer exist.
-
-## QA Sentinels integration
-
-QA Dashboard resolves the `qa` executable and repository root from configuration,
-environment, or common locations:
-
-- Configured `sentinelsBin` and `sentinelsRoot`
-- `QA_SENTINELS_BIN` and `QA_SENTINELS_ROOT`
 - `~/QA-Sentinels`
 - `~/Quality-Assurance-Sentinels`
 - `/opt/QA-Sentinels`
 - `/opt/Quality-Assurance-Sentinels`
 
-Available capabilities:
-
-- Read `qa status` and display parsed values, including the network tier and evidence-first ticket attribution.
-- Auto-refresh status every 10 seconds in the Overview and Sentinels Overview.
-- Run read-only `qa query` calls against `sentinels.db`, including the
-  `network`, `network-items`, `network-metrics`, and `network-diffs` categories.
-- Read ticket directories and open ticket files.
-- Stream live logs into the Logs window.
-- Keep the newest cycle markers for Database highlighting.
-
-The installed Sentinel systemd timer or user cron owns the routine cycle. The
-Dashboard keeps a fallback cycle timer only when neither scheduler is present.
-There is no manual cycle button.
-
-The Dashboard does not expose a general shell. Commands use fixed argument
-vectors. Arbitrary commands are not accepted.
-
-## Database
-
-The Database window is a read-only SQL console for `sentinels.db`.
-
-Features:
-
-- One `SELECT`, `WITH`, or `EXPLAIN` statement per run.
-- Search, severity, status, and since filters.
-- Sortable result columns.
-- Row detail panel.
-- Collapsible Tables sidebar, collapsed by default.
-- Table row counts and column names.
-- Result limits from 100 to 10,000 rows.
-- Category base view for all findings.
-
-The renderer never opens the database. SQL is passed as one argument to
-`qa query`, and the Sentinels engine enforces the read-only rule and row limit.
-
-## Tickets
-
-The Tickets window reads the QA Sentinels ticket directories:
-
-```text
-raise/
-raised/
-rejected/
-standby/
-```
-
-It can refresh the lists, open the tickets folder, and open individual tickets.
-The Rules action in the Overview opens the standalone rule register.
-
-## Configuration
-
-Configuration is stored at:
-
-```text
-~/.config/qa-dashboard/config.json
-```
-
-If `XDG_CONFIG_HOME` is set, it is stored under:
-
-```text
-$XDG_CONFIG_HOME/qa-dashboard/config.json
-```
-
-The file is written with mode `0600`.
-
-Current fields:
-
-| Field | Purpose |
-| --- | --- |
-| `sentinelsBin` | Path to the `qa` executable |
-| `sentinelsRoot` | Path to the QA Sentinels repository |
-| `sentinelsCycleMinutes` | Dashboard fallback cycle interval |
-| `sentinelsCycleHours` | Raise-gate cadence |
-| `sentinelsDraftsRetentionDays` | Draft retention |
-| `sentinelsRaiseLookbackDays` | Raise-gate evidence lookback |
-| `sentinelsEventRetentionDays` | Event retention |
-| `sentinelsSamplesRetentionDays` | Sample retention |
-| `sentinelsProcRetentionDays` | Process snapshot retention |
-| `sentinelsInventoryRetentionDays` | Inventory retention |
-
-Settings open from the QA Sentinels Overview window in an independent, movable
-window. The window is single-instance: opening Settings again restores and
-focuses it. Reporter identity is optional; Linux reads the current workspace
-identity, while Windows and macOS start empty until configured. The Database
-and Tickets windows do not show the Settings button.
-
-There are no Malware Scan or SIEM configuration fields.
+The Dashboard does not replace the Sentinel scheduler. An installed systemd timer or user cron schedule remains responsible for routine collection. The Dashboard's in-process cycle timer is only a fallback when no Sentinel scheduler is detected.
 
 ## Requirements
 
-- A Linux desktop session
-- For APT installs: the QA Launchpad PPA or a signed APT repository
-- For source installs: Node.js and npm
-- QA Sentinels and its `qa` CLI, either as the `qa-sentinels` APT package or a
-  `~/QA-Sentinels` checkout
-- Optional: the Sentinel systemd timer or user cron schedule
+For a supported Ubuntu installation:
 
-Python, GTK4, PyGObject, ClamAV, YARA, and a QA SIEM service are not required.
+- A supported Ubuntu release listed in the platform support table.
+- A graphical desktop session.
+- QA Sentinels installed and its `qa` command available for the Dashboard to display operational data.
 
-## Install on Linux
+The Ubuntu APT package bundles Electron. Node.js and npm are needed when running or installing from source, not for a normal APT installation.
 
-| Method | System | Notes |
-| --- | --- | --- |
-| Launchpad PPA | Ubuntu 22.04, 24.04, 26.04; 26.10 untested preview | signed packages, automatic updates |
-| Local `.deb` | Ubuntu/Debian | offline or pinned version |
-| [Source install](#install-from-source) | any Linux | development |
+QA Dashboard and QA Sentinels are separate packages. The Dashboard recommends the Sentinel engine, but the engine does not depend on the Dashboard.
 
-### Ubuntu series (PPA)
+## Installation on Ubuntu
 
-Ubuntu 26.10 (stonking) packages are published as an untested preview and are
-not part of the default release set. Use 22.04, 24.04, or 26.04 for tested
-deployments. `add-apt-repository` selects your release codename; do not add
-`devel` manually.
+QA Dashboard and QA Sentinels are published through separate Launchpad PPAs.
 
-QA Sentinels and QA Dashboard are separate packages in dedicated Launchpad
-PPAs. QA Dashboard is only a front end: it **Recommends** `qa-sentinels` but
-does not hard-depend on it. QA Sentinels is standalone and does not require the
-Dashboard.
+Add both archives and update the package index:
 
-Add both PPAs:
-
-```bash
+~~~bash
 sudo add-apt-repository ppa:toomanypatterns/qa-sentinels
 sudo add-apt-repository ppa:toomanypatterns/qa-dashboard
 sudo apt update
-```
+~~~
 
-If a PPA has not been published yet, use the local `.deb` section below; the
-one-time Launchpad/GPG setup and upload commands are in
-[`docs/PPA.md`](docs/PPA.md).
+Install the engine and graphical interface:
 
-Install the engine only:
-
-```bash
-sudo apt install qa-sentinels
-```
-
-Install the engine and the Dashboard:
-
-```bash
+~~~bash
 sudo apt install qa-sentinels qa-dashboard
-```
+~~~
 
-The Dashboard by itself is allowed but will have nothing to read until the
-engine is installed. This is the explicit GUI-only path:
+To install only the engine:
 
-```bash
+~~~bash
+sudo apt install qa-sentinels
+~~~
+
+To install the Dashboard without automatically installing its recommended engine package:
+
+~~~bash
 sudo apt install --no-install-recommends qa-dashboard
-```
+~~~
 
-### Install from local .deb files
+A Dashboard-only installation can open the interface, but it will not have Sentinel data to display until QA Sentinels is installed and configured.
 
-Before publishing a repository, the built packages can be installed directly:
+Ubuntu package publication and release procedures are documented in [docs/PPA.md](docs/PPA.md). Details of the signed APT repository setup are available in [docs/APT-REPO.md](docs/APT-REPO.md).
 
-```bash
-sudo apt install ./qa-sentinels_1.5.1_amd64.deb
-sudo apt install ./qa-dashboard_0.5.17_amd64.deb
-```
+## Installation from source
 
-`qa-dashboard` Recommends `qa-sentinels`; install the engine first or use
-`--no-install-recommends` for a Dashboard-only install.
+Source installation is intended for development and for users working on a supported Ubuntu system.
 
-PPA creation, GPG registration and source-upload steps are documented in
-[`docs/PPA.md`](docs/PPA.md). A self-hosted signed APT repository is documented
-in [`docs/APT-REPO.md`](docs/APT-REPO.md).
+Requirements:
 
-### Codependence
+- Node.js and npm.
+- The QA Sentinels engine if the application is expected to display live data.
 
-| Package | Role | Relationship |
-| --- | --- | --- |
-| `qa-sentinels` | Monitoring, evidence collection, database and `qa` CLI | Standalone; no dependency on the Dashboard |
-| `qa-dashboard` | Electron GUI and read-only views | Recommends `qa-sentinels` |
+Clone the repository and install its dependencies:
 
-- Installing `qa-sentinels` alone is the normal headless/server setup.
-- Installing `qa-dashboard` normally also installs `qa-sentinels`.
-- Removing `qa-sentinels` leaves `qa-dashboard` installed but non-functional;
-  remove both if you no longer want the stack.
-- The source `install.sh` path is still available for development.
+~~~bash
+git clone https://github.com/scripting-drafts/QA-Dashboard.git
+cd QA-Dashboard
+npm ci
+~~~
 
-## Install from source
+Start the application:
 
-```bash
+~~~bash
+npm start
+~~~
+
+To install the application under the default user-local prefix:
+
+~~~bash
 ./install.sh
-```
+~~~
 
-The default prefix is `~/.local`. Override it with `PREFIX`.
+The source installer uses `~/.local` by default. Set `PREFIX` to select another installation prefix:
 
-The installer:
+~~~bash
+PREFIX="$HOME/.local" ./install.sh
+~~~
 
-1. Stops an existing Electron instance and any legacy QA Desktop process.
-2. Copies the Electron application and dependencies.
-3. Installs the `qa-dashboard` command.
-4. Installs the Dashboard and QA Sentinels desktop launchers.
-5. Installs the light and dark application icons.
-6. Installs the documentation.
-7. Installs the hidden GNOME theme extension.
-8. Removes legacy QA Desktop/Python launchers and tray autostart entries.
+The installer creates desktop launchers, installs application assets and documentation, and configures the GNOME theme-aware launcher integration.
 
-### Desktop launchers
+To uninstall a source installation:
 
-| Desktop entry | Module |
-| --- | --- |
-| QA Dashboard | Overview |
-| QA Sentinels | Database |
-
-There is no tray, top-bar icon, combined suite launcher, Malware Scan launcher,
-or SIEM launcher.
-
-### Uninstallation
-
-```bash
+~~~bash
 ./uninstall.sh
-```
+~~~
 
-Add `--purge-config` to remove the user configuration as well.
+Consult the installer and uninstaller scripts before using a custom prefix or changing an existing installation.
 
-## Running from the repository
+## Running the application
 
-```bash
+When running from the repository:
+
+~~~bash
 npm start
 npm start -- --module=overview
-npm start -- --module=sentinels
 npm start -- --module=sen-overview
+npm start -- --module=sentinels
 npm start -- --module=tickets
 npm start -- --module=logs
-```
+~~~
 
-The installed launcher can also be used:
+The installed command accepts the same module arguments:
 
-```bash
+~~~bash
 qa-dashboard
 qa-dashboard --module=sentinels
 qa-dashboard --module=sen-overview
-```
+qa-dashboard --module=tickets
+qa-dashboard --module=logs
+~~~
 
-The QA Sentinels menu entry opens `--module=sen-overview`, the Sentinels
-Overview. The Database remains available from the main Dashboard and the
-Overview.
+Supported module names:
 
-## Security and process execution
+| Module | Window |
+| --- | --- |
+| `overview` | Main Dashboard |
+| `sen-overview` | QA Sentinels overview |
+| `sentinels` | Database |
+| `tickets` | Tickets |
+| `findings` | Alias for Tickets |
+| `logs` | Live logs |
 
-The renderer runs with:
+Windows are independent, and launching another module focuses the corresponding existing window where possible.
 
-- `nodeIntegration: false`
-- `contextIsolation: true`
-- `sandbox: true`
+## Configuration and data
 
-The preload exposes a narrow `contextBridge` API. External commands are started
-as argument lists, not shell strings. Standard output and standard error are
-streamed into the interface. Active commands can be cancelled.
+The Dashboard configuration is stored at:
 
-The Dashboard does not read or store SIEM tokens, because SIEM is not part of
-this application. The only credentials involved are those managed by QA
-Sentinels itself.
+~~~text
+~/.config/qa-dashboard/config.json
+~~~
 
-## Tests
+When `XDG_CONFIG_HOME` is set, the file is stored under:
 
-```bash
+~~~text
+$XDG_CONFIG_HOME/qa-dashboard/config.json
+~~~
+
+The configuration directory is created with restricted permissions and the configuration file is written with mode `0600`.
+
+QA Sentinels maintains its own workspace, database, logs, evidence and ticket data. The Dashboard reads those resources through the Sentinel command-line interface and its ticket-file access layer; it does not take ownership of the engine's collection or retention lifecycle.
+
+See [docs/PRIVACY.md](docs/PRIVACY.md) for further information about local data handling.
+
+## Security
+
+The Electron renderer processes run with:
+
+- Node.js integration disabled.
+- Context isolation enabled.
+- Chromium sandboxing enabled.
+
+The preload scripts expose a limited API through Electron's context bridge. External processes are invoked using fixed executable paths and argument arrays rather than shell command strings. The renderer cannot directly access the Sentinel database.
+
+Database queries are passed to QA Sentinels, where read-only query enforcement and row limits are applied.
+
+For security reporting, see [SECURITY.md](SECURITY.md).
+
+## Development and tests
+
+Install JavaScript dependencies:
+
+~~~bash
+make deps
+~~~
+
+Run the Dashboard's Node.js tests:
+
+~~~bash
 npm test
-```
+~~~
 
-The current tests cover:
+Run the broader repository test and consistency checks:
 
-- Fixed Sentinels argument construction
-- Query argument construction
-- Status output parsing
-- Configuration round-trips and permissions
-- Sentinels settings normalization and mirroring
-- Ticket bucket listing and path safety
-- Sentinel scheduler detection
+~~~bash
+make test
+~~~
 
-There are no GTK, tray, Malware Scan, or SIEM tests.
+The broader target includes Dashboard tests, tooling tests, vendored QA Sentinels tests, generated contract checks, vendor revision validation and rules-document checks.
+
+The CI workflow currently uses Node.js 24 and runs on Ubuntu GitHub-hosted runners.
 
 ## Project structure
 
-```text
+~~~text
 QA-Dashboard/
-├── assets/
-│   ├── qa-dashboard-enso.png
-│   ├── qa-dashboard-1024.png
-│   ├── qa-dashboard-256.png
-│   ├── qa-dashboard-512.png
-│   └── qa-dashboard-light-*.png
-├── bin/
-│   └── qa-dashboard
-├── docs/
-│   ├── ARCHITECTURE.md
-│   ├── PORTING.md
-│   └── PRIVACY.md
-├── electron/
-│   ├── backend.js
-│   ├── main.js
-│   ├── preload.js
-│   └── preload-settings.js
-├── gnome-extension/
-│   └── theme/
-├── renderer/
-│   ├── app.js
-│   ├── docs.html
-│   ├── index.html
-│   ├── rules.html
-│   └── style.css
-├── tests/
-│   └── backend.test.js
-├── CONTRIBUTING.md
-├── LICENSE
-├── SECURITY.md
-├── THIRD-PARTY-NOTICES.md
+├── assets/                 # Application artwork and icons
+├── contracts/              # Generated capability, finding and version contracts
+├── debian/                 # Ubuntu package definitions
+├── docs/                   # Architecture, rules, release and privacy documentation
+├── electron/               # Main process, backend and preload bridges
+├── gnome-extension/        # GNOME launcher appearance integration
+├── renderer/               # Dashboard and module interfaces
+├── scripts/                # Build and release scripts
+├── sentinels/              # Vendored QA Sentinels source
+├── tests/                  # Dashboard tests
+├── tools/                  # Repository and contract tooling
 ├── install.sh
 ├── uninstall.sh
 ├── Makefile
 ├── package.json
 └── README.md
-```
+~~~
 
-## Relationship to the former QA Desktop
+QA Sentinels is vendored in this repository for coordinated development and validation. Ubuntu installations continue to use the separately published `qa-sentinels` package.
 
-The former QA Desktop was a GTK4/Python application with Sentinels, Malware
-Scan, SIEM, and a StatusNotifierItem tray. That implementation is gone.
+## Documentation
 
-Only legacy cleanup remains in `install.sh` and `uninstall.sh`: they still stop
-old `qadesk` processes and remove `qa-desktop` binaries, libraries, icons,
-desktop entries, and tray autostart files. No QA Desktop source code,
-Malware Scan module, SIEM module, or tray implementation is present.
+- [Architecture](docs/ARCHITECTURE.md)
+- [QA Sentinels rule register](docs/RULES.md)
+- [Privacy and data handling](docs/PRIVACY.md)
+- [Porting notes](docs/PORTING.md) — informational only; not a statement of platform support
+- [Ubuntu PPA instructions](docs/PPA.md)
+- [APT repository setup](docs/APT-REPO.md)
+- [Downloads](docs/DOWNLOADS.md)
+- [Contributing](CONTRIBUTING.md)
+- [Third-party notices](THIRD-PARTY-NOTICES.md)
 
-The Sentinels integration is the only former module that survived, and it has
-been rewritten as an Electron interface with a new Database and independent
-Tickets window.
+## Version and license
 
-# History
+The application version is maintained in `package.json`. The current repository version is **0.5.17**.
 
-Current application version: **0.5.17**, defined in `package.json`.
+Lead Developer: Gerard Sala  
+GitHub: https://github.com/scripting-drafts  
+LinkedIn: https://www.linkedin.com/in/gerard-sala/
 
-Lead Developer - Gerard Sala
-- LinkedIn: https://www.linkedin.com/in/gerard-sala/
-- GitHub: https://github.com/scripting-drafts
-
-# License
-
-The MIT License (MIT). Copyright (c) 2026 Gerard Sala.
-
-See [`LICENSE`](LICENSE) and [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
-The compliance register lives in `legal/manifest.json`. The standalone viewer
-is maintained in the separate private QA-License-Legal repository.
+QA Dashboard is released under the MIT License. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
